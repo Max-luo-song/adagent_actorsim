@@ -13,6 +13,7 @@ from integrations._shared.paths import Path as _HugsimPath, portable_path as _hu
 import copy,json
 from platform_io import identity
 from sensor_contracts import SCHEMA as SENSOR_SCHEMA,configuration as sensor_configuration
+from surround_contracts import SCHEMA as SURROUND_SCHEMA,configuration as surround_configuration
 SCHEMA={
  '$schema':'https://json-schema.org/draft/2020-12/schema','type':'object','additionalProperties':False,
  'required':['schema','task_id','scene_id','edits','simulation','reset_after'],
@@ -24,7 +25,7 @@ SCHEMA={
   'simulation':{'type':'object','additionalProperties':False,'required':['driver','profile','control_steps'],
     'properties':{'driver':{'const':'uniad_closed_loop'},'profile':{'type':'string'},'control_steps':{'type':'integer','minimum':1,'maximum':188}}},
   'reset_after':{'const':True},'evaluation_mode':{'const':'diagnostic'},
-  'sensors':{'type':'object','additionalProperties':False,'properties':{'lidar':SENSOR_SCHEMA}}
+  'sensors':{'type':'object','additionalProperties':False,'properties':{'lidar':SENSOR_SCHEMA,'surround_rgb':SURROUND_SCHEMA}}
  }}
 
 def fields(v,required,optional=()):
@@ -38,7 +39,7 @@ def validate(task,catalog):
     if task.get('evaluation_mode','diagnostic')!='diagnostic':raise ValueError('Only explicit diagnostic execution is registered')
     if task['reset_after'] is not True:raise ValueError('This episode adapter requires verified reset and close')
     if 'description' in task and not isinstance(task['description'],str):raise ValueError('Description must be text')
-    sensors=task.get('sensors',{});fields(sensors,[],['lidar']);sensor_configuration(sensors.get('lidar'))
+    sensors=task.get('sensors',{});fields(sensors,[],['lidar','surround_rgb']);sensor_configuration(sensors.get('lidar'));surround_configuration(sensors.get('surround_rgb'))
     sim=task['simulation'];fields(sim,['driver','profile','control_steps'])
     if sim['driver']!='uniad_closed_loop':raise ValueError('Unsupported driver; use legacy scene_task_v1 for reference tracking')
     profile=catalog.profile(sim['profile'])
@@ -70,6 +71,8 @@ def compile_task(task,catalog):
     modules=[dict(module='scene_loader',operation='load_scene',scene_id=task['scene_id'])]
     modules.extend(dict(module='native_vehicle_trajectory',**e) for e in task['edits'])
     sensors=sensor_configuration(task.get('sensors',{}).get('lidar'))
+    surround=surround_configuration(task.get('sensors',{}).get('surround_rgb'))
+    if surround['enabled']:modules.append(dict(module='virtual_surround_rgb_recorder',operation='record_only',configuration=surround))
     if sensors['enabled']:modules.append(dict(module='optional_pointcloud_recorder',operation='record_only',configuration=sensors))
     modules.extend([dict(module='closed_loop_driver',operation='advance',**task['simulation']),
         dict(module='session_lifecycle',operation='reset_and_verify_then_close'),

@@ -36,6 +36,9 @@ def collect(task,profile,work,*,reused=False):
         native_score_available=bool(scores and scores.get('scores')),reset_and_close_verified=cleanup.get('reset_verified') is True and cleanup.get('closed') is True)
     from optional_sensors import summarize
     sensors=summarize(task,work,r)
+    from surround_sensors import summarize as summarize_surround
+    surround=summarize_surround(task,work,r)
+    if surround['enabled']:checks['surround_rgb_recording_verified']=surround['checks_passed']
     if sensors['enabled']:checks['optional_sensor_recording_verified']=sensors['checks_passed']
     if not reused and task['edits']:checks['actual_edit_dispatch_receipt']=edit is not None
     semantic_failure=summary.get('any_anomaly',False)
@@ -43,7 +46,7 @@ def collect(task,profile,work,*,reused=False):
     raw_end=r.get('termination_reason')
     stop='requested_control_budget_complete' if checks['requested_budget_complete'] else raw_end
     artifacts=[dict(kind='actual_run_report',**asset(folder/'run_report.json'))]
-    artifacts.extend(sensors['artifacts'])
+    artifacts.extend(sensors['artifacts']);artifacts.extend(surround['artifacts'])
     for name,kind in [('actor_tracks.npz','effective_actor_state'),('summary.json','driving_summary'),('native_eval/native_scores.json','native_plan_and_execution_scores')]:
         if (folder/name).exists():artifacts.append(dict(kind=kind,**asset(folder/name)))
     if edit_path.exists():artifacts.append(dict(kind='edit_receipt',**asset(edit_path)))
@@ -74,7 +77,7 @@ def collect(task,profile,work,*,reused=False):
             native_collision_solver_calls=sum(a.get('native_method_calls',0) for a in audits),
             native_collision_skip_reasons=sorted(set(a.get('skip_reason') for a in audits if a.get('skip_reason'))),
             heavy_mpc_executed=r.get('heavy_mpc_executed'),raw_planning_stream=r.get('raw_uniad_stream_semantics')),
-        optional_sensors=sensors,
+        optional_sensors=sensors,optional_surround_rgb=surround,
         metrics=dict(native_scores=scores,max_one_step_tracking_error_m=summary.get('max_one_step_tracking_error_m'),
             progress_m=summary.get('progress_along_initial_forward_m'),stopped_seconds=summary.get('stopped_seconds'),
             recovery_unresolved=summary.get('stop_recovery_unresolved'),collision=summary.get('anomalies',{}).get('environment_collision')),

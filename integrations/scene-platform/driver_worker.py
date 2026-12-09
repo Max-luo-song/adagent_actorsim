@@ -37,6 +37,8 @@ def main():
         check=dict(verified=True,cuda_available=torch.cuda.is_available(),compiled_task=asset(job/'compiled_task.json'),
             driver_sources_verified=True,controller_changed=False,control_executed=False)
         from sensor_contracts import configuration
+        from surround_contracts import configuration as surround_configuration
+        check['optional_surround_rgb_configuration']=surround_configuration(task.get('sensors',{}).get('surround_rgb'))
         check['optional_sensor_configuration']=configuration(task.get('sensors',{}).get('lidar'))
         write(job/'preflight.json',check)
         if a.stage=='check':return

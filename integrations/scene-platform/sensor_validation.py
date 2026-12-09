@@ -16,6 +16,8 @@ import numpy as np
 from platform_io import read,write,asset,verify
 from optional_sensors import Recorder
 from sensor_contracts import configuration
+from surround_sensors import Recorder as SurroundRecorder
+from surround_contracts import configuration as surround_configuration
 
 def validate(task,profile,work,event):
     from driver_adapter import stage_work
@@ -27,6 +29,8 @@ def validate(task,profile,work,event):
     out.mkdir();c=configuration(task.get('sensors',{}).get('lidar'))
     if not c['enabled'] or len(task['edits'])!=1:raise ValueError('Validation requires enabled sensor and registered native edit')
     c['record_every_n_steps']=1
+    rgb=surround_configuration(task.get('sensors',{}).get('surround_rgb'));rgb['record_every_n_steps']=1
+    surround_samples={}
     context=read(work/'initial_context.json');pose=np.asarray(context['ego_to_world']);frames=[10,30,50]
     Backend,Session=make_types();session=Session(backend_factory=Backend);cleanup=dict(closed=False,reset_verified=False)
     samples={};actors={};status='failed'
@@ -39,9 +43,11 @@ def validate(task,profile,work,event):
                 write(out/'edit_receipt.json',receipt);event('native_vehicle_trajectory','edited',receipt)
             actors[arm]=actor_arrays(session)
             recorder=Recorder(c,out/arm)
+            surround=SurroundRecorder(rgb,out/(arm+'_surround'));surround_samples[arm]=[]
             samples[arm]=[]
             for frame in frames:
                 packet=session.render(pose,frame/session.spec.fps);record=recorder.record(session,packet)
+                if rgb['enabled']:surround_samples[arm].append(surround.record(session,packet))
                 samples[arm].append(record);event('optional_pointcloud_recorder','captured',dict(arm=arm,frame=frame,points=record['point_count']))
         comparisons=[]
         for index,frame in enumerate(frames):
@@ -59,11 +65,21 @@ def validate(task,profile,work,event):
             else:unchanged.append(np.array_equal(a,b))
         cleanup['reset_verified']=all(np.array_equal(actors['original'][k],actors['reset'][k]) for k in actors['original']) and all(r['original_equals_reset'] for r in comparisons)
         checks=dict(common_prefix_identical=comparisons[0]['original_equals_edited'],
-            edited_returns_changed=any(not r['original_equals_edited'] for r in comparisons[1:]),
+            layer_response_correct=(all(r['original_equals_edited'] for r in comparisons) if c['scene_layers']=='background_only' else any(not r['original_equals_edited'] for r in comparisons[1:])),
+            layer_filter_invoked=all(r.get('layer_selection') for rows in samples.values() for r in rows) if c['scene_layers']=='background_only' else True,
             points_nonempty=all(r['point_count']>0 for rows in samples.values() for r in rows),
             other_actors_unchanged=all(unchanged),reset_restores_points=cleanup['reset_verified'],
             shared_model_tensors=all(r['shared_actor_tensors'] and all(r['shared_actor_tensors'].values()) for rows in samples.values() for r in rows))
-        result=dict(schema='optional_sensor_differential_v1',status='completed' if all(checks.values()) else 'failed',
+        surround_comparisons=[]
+        if rgb['enabled']:
+            for i,frame in enumerate(frames):
+                a,b,r=[surround_samples[arm][i] for arm in ['original','edited','reset']]
+                def same(left,right):return [v['sha256'] for v in left['images']]==[v['sha256'] for v in right['images']]
+                surround_comparisons.append(dict(source_frame=frame,original_equals_edited=same(a,b),original_equals_reset=same(a,r)))
+            checks['surround_prefix_identical']=surround_comparisons[0]['original_equals_edited']
+            checks['surround_reset_restored']=all(r['original_equals_reset'] for r in surround_comparisons)
+            checks['surround_layer_response_correct']=(all(r['original_equals_edited'] for r in surround_comparisons) if rgb['scene_layers']=='background_only' else any(not r['original_equals_edited'] for r in surround_comparisons[1:]))
+        result=dict(surround_comparisons=surround_comparisons,scene_layers=c['scene_layers'],schema='optional_sensor_differential_v1',status='completed' if all(checks.values()) else 'failed',
             checks=checks,comparisons=comparisons,provider=c['provider'],control_executed=False,uniad_inference_executed=False,
             same_pose_and_same_source_time=True,physical_lidar_certified=False,feeds_controller=False,
             frame_receipts={arm:[asset(Path(r['points']['path']).parent/'receipt.json') for r in rows] for arm,rows in samples.items()})

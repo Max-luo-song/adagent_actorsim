@@ -31,7 +31,10 @@ def expand_string(value):
                        ('HUGSIM_EXTERNAL_ROOT', EXTERNAL_ROOT), ('HUGSIM_CHAIN_CODE_ROOT', CHAIN_CODE)]:
         value = value.replace('${'+name+'}', str(root))
     # Historical manifests are read-only inputs; do not rewrite them in place.
-    value = re.sub(r'/inspire/[^\s\"\']*?/hugsim-reproduction(?=/|$)', str(ROOT), value)
+    # A collected source tree can live below the original repository. Already
+    # resolved paths must remain stable across recursive config expansion.
+    if not (value == str(ROOT) or value.startswith(str(ROOT)+'/')):
+        value = re.sub(r'/inspire/[^\s\"\']*?/hugsim-reproduction(?=/|$)', str(ROOT), value)
     configured_roots = (str(ROOT), str(OUTPUT_ROOT), str(EXTERNAL_ROOT), str(CHAIN_CODE))
     configured = any(value == p or value.startswith(p+'/') for p in configured_roots)
     if value.startswith('/inspire/') and not configured:

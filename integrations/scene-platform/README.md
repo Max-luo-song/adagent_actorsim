@@ -77,3 +77,7 @@ bash "$D/run.sh" check "$D/examples/legacy_insert_preview.json" --request-id pla
 ```
 
 CPU 测试覆盖任务绑定与预算、工具调度、持久幂等/冲突/中断、无 GPU 保持 prepared、真实适配函数的编辑/reset/失败关闭、原生碰撞审计完整性及驾驶异常回执。这些测试使用 CPU fixture，不替代 GPU 端到端验收。核验会调用冻结驾驶版本的现有检查，复用其有效代码与资产，不重复启动已有实验。
+
+六相机虚拟环视 RGB 与纯背景 Gaussian 点云的配置、边界和分阶段验收命令见 [SURROUND_RGB.md](SURROUND_RGB.md)。新增通道默认关闭，原三路 UniAD 输入保持原配置；GPU 效果待验收。
+
+后续点云模型接入入口为 `sensor_packets.PointCloudSource` 与 `to_model_input`，支持全向、前向及关闭模式；实时采集、文件读取和配置示例见 [SENSORS.md](SENSORS.md)。

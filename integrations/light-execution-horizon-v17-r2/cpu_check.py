@@ -16,9 +16,9 @@ pass  # Path is provided by the portable boundary above
 LOCAL=Path(__file__).resolve().parent;ROOT=LOCAL.parents[1];CR=ROOT/'outputs/gpu_test_service/jobs/unified-open-closed-172-20261022-v4/chain_repair';OUT=CR/'phase26/light_execution_horizon_v17_r2/checks';OUT.mkdir(parents=True,exist_ok=True)
 rows=[];env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',OMP_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS='1');env.pop('PYTHONPATH',None);env.pop('PYTHONHOME',None)
 for file in LOCAL.rglob('*.py'):ast.parse(file.read_text(),filename=str(file))
-parent=LOCAL.parent/'light-map551-cutin-v5'
+parent=LOCAL.parent/'light-map551-cutin-v5';_nb=lambda p:(lambda s:s[:s.index('\n# Portable source/data boundary')]+'from pathlib import Path'+s[s.index('boundary above')+14:] if '\n# Portable source/data boundary' in s else s)(p.read_text())
 for name in ('cutin_scenario.py','intervention.py','pair_diagnostics.py'):
- if (LOCAL/name).read_bytes()!=(parent/name).read_bytes():raise ValueError('Unrelated scenario/render/evaluation change: '+name)
+ if _nb(LOCAL/name)!=_nb(parent/name):raise ValueError('Unrelated scenario/render/evaluation change: '+name)
 def check(name,cmd,extra=None):
  start=time.monotonic();r=subprocess.run(cmd,cwd=ROOT,env=dict(env,**(extra or {})),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=600);(OUT/(name+'.log')).write_text(r.stdout);m=re.search(r'Ran (\d+) tests?',r.stdout);rows.append(dict(name=name,passed=r.returncode==0,tests=int(m.group(1)) if m else 0,seconds=time.monotonic()-start));print(name,r.returncode,flush=True)
  if r.returncode:print(r.stdout[-5000:],flush=True);raise RuntimeError('CPU check failed: '+name)

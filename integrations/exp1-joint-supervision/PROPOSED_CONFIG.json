@@ -1,0 +1,78 @@
+{
+  "schema": "exp1_joint_supervision_proposal_v1",
+  "status": "proposal_only_waiting_for_confirmation",
+  "modality": "recorded_waymo_lidar_geometry_not_physical_radar",
+  "scope": "same_initial_checkpoint_finetuning_ablation",
+  "arms": {
+    "A": {
+      "enable_geometry_supervision": false,
+      "losses": {
+        "rgb_l1": 0.8,
+        "one_minus_ssim": 0.2
+      },
+      "checkpoint": null,
+      "trained": false
+    },
+    "B": {
+      "enable_geometry_supervision": true,
+      "losses": {
+        "rgb_l1": 0.8,
+        "one_minus_ssim": 0.2,
+        "lidar_z_l1": 0.01
+      },
+      "checkpoint": null,
+      "trained": false
+    }
+  },
+  "common": {
+    "planned_updates_per_arm": 100,
+    "seed": 0,
+    "independent_processes": true,
+    "independent_optimizers": true,
+    "start_from_same_immutable_parent": true,
+    "lr_multiplier_on_frozen_source_stage": 0.1,
+    "trainable_nodes": [
+      "Background",
+      "RoadNodes"
+    ],
+    "frozen_nodes": [
+      "GlobalLighting",
+      "RigidNodes",
+      "DeformableNodes",
+      "SMPLNodes",
+      "TrafficLightNodes",
+      "Sky",
+      "Affine",
+      "CamPose"
+    ],
+    "densification": false,
+    "pruning": false,
+    "extra_geometry_regularizers": false
+  },
+  "observations": {
+    "enabled": false,
+    "available_modes": [
+      "omnidirectional",
+      "forward",
+      "disabled"
+    ],
+    "feeds_vision_policy": false
+  },
+  "decision": {
+    "profile": "vision_only",
+    "allow_pointcloud": false,
+    "model_weights_unchanged": true
+  },
+  "execution_plan": [
+    "CPU contracts/GT projection",
+    "3-step-per-arm GPU smoke",
+    "independent 100-step arms",
+    "load each checkpoint and render anew",
+    "full + stratified metrics and fixed ROI"
+  ],
+  "initial_checkpoint_has_lidar_history": true,
+  "from_scratch_image_only_claim_allowed": false,
+  "angular_filter_default_promotion": false,
+  "training_executed": false,
+  "training_code_implemented": false
+}

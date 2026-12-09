@@ -52,6 +52,8 @@ def instrument(runtime,native_module,task,work,event):
     context=read(work/'initial_context.json');pose=np.asarray(context['ego_to_world']);timestamp=context['source_timestamp_s']
     lifecycle=work/'platform_lifecycle';expected_edit=task['edits'][0] if task['edits'] else None
     from optional_sensors import Recorder
+    from surround_sensors import Recorder as SurroundRecorder
+    surround=SurroundRecorder(task.get('sensors',{}).get('surround_rgb'),work/'surround_rgb',event)
     recorder=Recorder(task.get('sensors',{}).get('lidar'),work/'optional_sensors',event)
     class PlatformSession(Session):
         def load_scene(self,manifest):
@@ -64,6 +66,8 @@ def instrument(runtime,native_module,task,work,event):
             packet=super().render(*args,**kwargs)
             receipt=recorder.record(self,packet)
             if receipt is not None:packet['optional_pointcloud']=dict(provider=receipt['provider'],source_frame=receipt['source_frame'],record_only=True)
+            surround_receipt=surround.record(self,packet)
+            if surround_receipt is not None:packet['optional_surround_rgb']=dict(source_frame=surround_receipt['source_frame'],record_only=True)
             return packet
         def _capture(self,label):
             from platform_io import fingerprint,sha
@@ -89,6 +93,8 @@ def instrument(runtime,native_module,task,work,event):
             finally:
                 try:recorder.flush()
                 except BaseException as exc:cleanup['sensor_finalize_error']=repr(exc);problem=problem or exc
+                try:surround.flush()
+                except BaseException as exc:cleanup['surround_finalize_error']=repr(exc);problem=problem or exc
                 try:super().close();cleanup['closed']=True
                 except BaseException as exc:cleanup['close_error']=repr(exc);problem=problem or exc
                 cleanup['recovery_required']=not(cleanup['reset_verified'] and cleanup['closed'])

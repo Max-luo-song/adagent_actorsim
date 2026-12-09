@@ -26,7 +26,10 @@ def face_rotation(direction):
 
 def beams(c):
     elev=np.deg2rad(np.linspace(c['elevation_min_deg'],c['elevation_max_deg'],c['channels']))
-    az=np.linspace(-np.pi,np.pi,c['azimuth_samples'],endpoint=False)
+    if c.get('scan_mode','omnidirectional')=='forward':
+        half=np.deg2rad(c['forward_fov_deg'])/2
+        az=np.linspace(-half,half,c['azimuth_samples'],endpoint=True)
+    else:az=np.linspace(-np.pi,np.pi,c['azimuth_samples'],endpoint=False)
     e,a=np.meshgrid(elev,az,indexing='ij')
     return np.stack([np.cos(e)*np.cos(a),np.cos(e)*np.sin(a),np.sin(e)],axis=-1).reshape(-1,3)
 
@@ -66,6 +69,14 @@ def rgbd_cloud(packet,c):
     return dict(xyz_sensor=np.concatenate(points).astype(np.float32),opacity=np.concatenate(alphas).astype(np.float32),camera_index=np.concatenate(camera_indices))
 
 def render_cube(backend,pose,timestamp,c):
+    from sensor_layers import select_layers
+    with select_layers(backend,c.get("scene_layers","all")) as audit:
+        views=_render_cube(backend,pose,timestamp,c)
+    if c.get("scene_layers")=="background_only" and not audit:raise RuntimeError("Layer filter was not invoked")
+    for view in views:view["layer_selection"]=audit
+    return views
+
+def _render_cube(backend,pose,timestamp,c):
     """Reuse native backend and actor render_context. Never load another model."""
     torch=backend.torch;n=c['cube_resolution'];mount=np.asarray(c['sensor_to_ego']);views=[]
     original=backend.cameras_data;last=backend._last
@@ -92,7 +103,7 @@ def render_cube(backend,pose,timestamp,c):
 class Recorder:
     def __init__(self,value,out,event=lambda *args:None):
         self.config=configuration(value);self.out=Path(out);self.event=event;self.frames=[]
-    def record(self,session,packet):
+    def record(self,session,packet,*,frame=None):
         c=self.config
         if not c['enabled']:return None
         if not hasattr(self,'start_frame'):self.start_frame=packet['source_frame']
@@ -103,8 +114,15 @@ class Recorder:
         folder.mkdir(parents=True)
         source=float(packet['timestamp_s']);pose=np.asarray(packet['ego_to_world']);mount=np.asarray(c['sensor_to_ego'])
         if not np.isclose(source*session.spec.fps,packet['source_frame'],atol=1e-6):raise ValueError('Sensor source clock mismatch')
-        if c['provider']=='camera_depth_pointcloud_v1':data=rgbd_cloud(packet,c);renders=0
-        else:data=sample_cube(render_cube(session.backend,pose,source,c),c);renders=6
+        from sensor_packets import PointCloudSource,validate_frame
+        if frame is None:frame=PointCloudSource(c).capture(session,packet)
+        else:
+            validate_frame(frame)
+            if frame.metadata['configuration']!=c:raise ValueError('Supplied pointcloud configuration mismatch')
+            expected=dict(provider=c['provider'],scan_mode=c['scan_mode'],forward_fov_deg=c['forward_fov_deg'],scene_layers=c['scene_layers'],source_frame=packet['source_frame'],source_timestamp_s=source,generation=session.generation,revision=session.revision)
+            if any(frame.metadata.get(k)!=v for k,v in expected.items()):raise ValueError('Supplied pointcloud does not match observation/configuration')
+            if not np.allclose(frame.data['sensor_to_ego'],mount,atol=1e-8,rtol=0) or not np.allclose(frame.data['sensor_to_world'],pose@mount,atol=1e-8,rtol=0):raise ValueError('Supplied pointcloud calibration mismatch')
+        data=frame.data.copy();renders=frame.metadata['extra_gaussian_view_renders']
         data['sensor_to_ego']=mount;data['sensor_to_world']=pose@mount
         data['source_timestamp_s']=np.array(source);data['source_frame']=np.array(packet['source_frame'])
         data['local_timestamp_s']=np.array(index/session.spec.fps)
@@ -129,7 +147,7 @@ class Recorder:
             for name,state in models.models.items():
                 model=session.backend.trainer.models.get(name)
                 if model is not None:shared[name]=state['instances_trans'] is model.instances_trans
-        record=dict(schema='optional_pointcloud_frame_v1',provider=c['provider'],source_frame=packet['source_frame'],
+        record=dict(schema='optional_pointcloud_frame_v1',scene_layers=c['scene_layers'],layer_selection=frame.metadata['layer_selection'],packet_schema=frame.metadata['schema'],packet_metadata=frame.metadata,scan_mode=c['scan_mode'],forward_fov_deg=c['forward_fov_deg'],fps=session.spec.fps,provider=c['provider'],source_frame=packet['source_frame'],
             source_timestamp_s=source,local_timestamp_s=index/session.spec.fps,sensor_to_ego=mount.tolist(),sensor_to_world=(pose@mount).tolist(),
             frame_convention='right-handed x-forward y-left z-up; points in configured sensor frame; metres',
             generation=session.generation,revision=session.revision,point_count=len(data['xyz_sensor']),
@@ -159,7 +177,7 @@ def summarize(task,work,report):
         for key in ['points','ply','preview']:verify(row[key])
     expected=[o['index'] for o in report['observations'] if o['index']%c['record_every_n_steps']==0]
     start=report['initial_context']['source_frame']
-    checks=dict(configuration_matches=manifest['config']==c,
+    checks=dict(scene_layers_verified=all(r.get('scene_layers','all')==c['scene_layers'] and (c['scene_layers']=='all' or bool(r.get('layer_selection'))) for r in rows),configuration_matches=manifest['config']==c,
         frame_clock=[r['source_frame'] for r in rows]==[i+start for i in expected],
         source_time=all(np.isclose(r['source_timestamp_s'],r['source_frame']*.1) for r in rows),
         edited_revision=all(r['revision']==(1 if task['edits'] else 0) for r in rows),
